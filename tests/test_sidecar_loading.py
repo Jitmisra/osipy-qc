@@ -232,6 +232,23 @@ def test_m0_included_series_is_not_an_incomplete_pair():
     assert r.metric["n_pairs"] == 4 and r.metric["n_other"] == 1
 
 
+def test_included_m0_metadata_comes_from_the_asl_series(tmp_path):
+    from osipy_qc.checks.m0 import m0_geometry_check, m0_tr_check
+
+    _write_nifti(tmp_path, "sub-X_asl.nii.gz", (8, 8, 4, 10))
+    rows = ["m0scan"] * 2 + ["control", "label"] * 4
+    (tmp_path / "sub-X_aslcontext.tsv").write_text("volume_type\n" + "\n".join(rows) + "\n")
+    (tmp_path / "sub-X_asl.json").write_text(json.dumps({
+        "ArterialSpinLabelingType": "PCASL", "MRAcquisitionType": "3D",
+        "PostLabelingDelay": 1.8, "M0Type": "Included",
+        "RepetitionTimePreparation": [7.0, 6.0] + [4.0] * 8,
+    }))
+    inp = load_folder(str(tmp_path), load_arrays=False)
+    assert inp["m0_tr_s"] == 6.0  # shortest M0 TR, excluding control and label volumes
+    assert m0_tr_check(**inp).verdict == Verdict.PASS
+    assert m0_geometry_check(**inp).verdict == Verdict.PASS
+
+
 def test_unequal_control_label_rows_fail():
     from osipy_qc.checks.schema import volume_integrity_check
     rows = ["control", "label", "control"]

@@ -224,18 +224,9 @@ def load_folder(folder: str, load_arrays: bool = True,
         inputs["sidecar"] = asl_json
     if m0_json:
         inputs["m0_sidecar"] = m0_json
-        # The White Paper TR rule is about the M0's OWN repetition time, so it
-        # is read from the M0 sidecar and never from the ASL one.
-        tr = m0_json.get("RepetitionTimePreparation", m0_json.get("RepetitionTime"))
-        # BIDS allows a per-volume array here; the White Paper rule cares about
-        # full relaxation, so the SHORTEST TR is the one to grade.
-        if isinstance(tr, list) and tr and all(
-                isinstance(x, (int, float)) and not isinstance(x, bool) for x in tr):
-            tr = min(tr)
-        # bool is an int in Python: "RepetitionTimePreparation": true would
-        # otherwise fabricate a confident 1.0 s TR out of a type error
-        if isinstance(tr, (int, float)) and not isinstance(tr, bool):
-            inputs["m0_tr_s"] = float(tr)
+        tr = _m0_tr_from_sidecar(m0_json)
+        if tr is not None:
+            inputs["m0_tr_s"] = tr
         if isinstance(m0_json.get("BackgroundSuppression"), bool):
             inputs["m0_background_suppression"] = m0_json["BackgroundSuppression"]
     if aslcontext:
@@ -257,6 +248,12 @@ def load_folder(folder: str, load_arrays: bool = True,
             if tr is not None:
                 inputs["m0_tr_s"] = tr
                 inputs["m0_tr_source"] = "NIfTI header (pixdim[4])"
+    elif detected["m0"] == "included" and asl_primary and asl_json and "m0scan" in aslcontext:
+        # Included M0 volumes share the ASL grid.
+        inputs["m0_shape"] = asl_primary["shape"]
+        tr = _m0_tr_from_sidecar(asl_json, aslcontext)
+        if tr is not None:
+            inputs["m0_tr_s"] = tr
     if "m0_tr_s" in inputs and "m0_tr_source" not in inputs:
         inputs["m0_tr_source"] = "BIDS sidecar"
 
@@ -269,6 +266,21 @@ def load_folder(folder: str, load_arrays: bool = True,
                 inputs[f"{role}_path"] = hit["path"]
 
     return inputs
+
+
+def _m0_tr_from_sidecar(sidecar: dict, aslcontext: list[str] | None = None) -> float | None:
+    """Return the shortest M0 repetition time in seconds."""
+    tr = sidecar.get("RepetitionTimePreparation", sidecar.get("RepetitionTime"))
+    if isinstance(tr, list) and aslcontext is not None:
+        if len(tr) != len(aslcontext):
+            return None
+        tr = [t for t, row in zip(tr, aslcontext) if row == "m0scan"]
+
+    times = tr if isinstance(tr, list) else [tr]
+    # JSON booleans count as integers in Python.
+    if not times or any(isinstance(t, bool) or not isinstance(t, (int, float)) for t in times):
+        return None
+    return float(min(times))
 
 
 def _tr_from_header(path: str) -> float | None:
